@@ -1,8 +1,6 @@
 import { load, type CheerioAPI } from 'cheerio'
-import { z } from 'zod'
 import { request } from './http.js'
 import { SourceError, type Gallery, type SearchResult, type Sort, type Source } from './index.js'
-import type { SourceRequestOptions } from './request-options.js'
 
 const origin = 'https://ehentai.to'
 const mediaHosts = new Set(['ehentai.to', 'i.ehentai.to', 't.ehentai.to', 'cdn.ehentai.to'])
@@ -13,14 +11,7 @@ export function isEhentaiImage(url: string): boolean {
 		&& !parsed.port && mediaHosts.has(parsed.hostname)
 }
 
-const solutionSchema = z.object({
-	status: z.literal('ok'),
-	solution: z.object({ status: z.number().int(), response: z.string(), url: z.string() }),
-})
-
 export default class EHentai implements Source {
-	constructor(private readonly options: SourceRequestOptions) {}
-
 	async doujin(id: string): Promise<Gallery> {
 		if (!validId(id)) throw new SourceError('invalid')
 		const { html, url } = await this.get(`${origin}/g/${id}/`)
@@ -45,28 +36,9 @@ export default class EHentai implements Source {
 	}
 
 	private async get(target: string) {
-		const { flaresolverrUrl, flaresolverrProxyUrl, flaresolverrMaxTimeout } = this.options
 		try {
-			if (!flaresolverrUrl) {
-				const response = await request(target)
-				return { url: siteUrl(response.url || target), html: await response.text() }
-			}
-			const response = await request(flaresolverrUrl, {
-				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({
-					cmd: 'request.get', url: target, maxTimeout: flaresolverrMaxTimeout,
-					proxy: flaresolverrProxyUrl ? { url: flaresolverrProxyUrl } : undefined,
-				}),
-			}, flaresolverrMaxTimeout + 5000)
-			const result = solutionSchema.safeParse(await response.json())
-			if (!result.success) throw new SourceError('unavailable')
-			const { status, url, response: html } = result.data.solution
-			if (status === 404) throw new SourceError('missing')
-			if (status === 429) throw new SourceError('limited')
-			if (status === 401 || status === 403) throw new SourceError('auth')
-			if (status !== 200) throw new SourceError('unavailable')
-			return { url: siteUrl(url), html }
+			const response = await request(target)
+			return { url: siteUrl(response.url || target), html: await response.text() }
 		} catch (error) {
 			if (error instanceof SourceError) throw error
 			throw new SourceError('unavailable')

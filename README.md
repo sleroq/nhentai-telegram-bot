@@ -26,13 +26,3 @@ bun run start    # run TypeScript directly
 ## Preview and source limitations
 
 Instant View depends on Telegram fetching the original site and images. The files in `src/sources/*.iv` are template sources, not published templates. Validate each in the [Instant View editor](https://instantview.telegram.org/), then use the rhash from its share link. Updating a local file does not update Telegram. Check short and long galleries; bot-side API access does not guarantee crawler access. The Original button remains available independently.
-
-## Proxy support (optional)
-
-Only the ehentai.to HTML provider supports FlareSolverr. It does not proxy the nhentai key, image downloads or Telegram's crawler.
-
-| Variable | Description |
-|---|---|
-| SOURCE_FLARESOLVERR_URL | FlareSolverr endpoint, e.g. http://127.0.0.1:8191. Falls back to FLARESOLVERR_URL. |
-| SOURCE_PROXY_URL | Optional upstream proxy for FlareSolverr. |
-| SOURCE_MAX_TIMEOUT_MS | FlareSolverr request timeout (default 60000 ms). |

@@ -1,7 +1,7 @@
 import { afterEach, expect, spyOn, test } from 'bun:test'
 import EHentai, { isEhentaiImage } from './ehentai.to.js'
 
-const source = new EHentai({ flaresolverrMaxTimeout: 1000 })
+const source = new EHentai()
 const gallery = `
 <div class="gm-title-en">Example &amp; Title</div>
 <table class="gm-meta-table"><tr><td>Length:</td><td>2 pages</td></tr></table>
@@ -74,15 +74,6 @@ test('search tolerates missing covers and recognizes pagination', async () => {
 test('interstitial is not an empty search', async () => {
 	offline('<title>Loading...</title>')
 	await expect(source.search('example', 1, 'date')).rejects.toThrow('invalid')
-})
-
-test('FlareSolverr uses the solution URL for random', async () => {
-	const fetch = offline(JSON.stringify({
-		status: 'ok', solution: { status: 200, url: 'https://ehentai.to/g/123/', response: gallery },
-	}))
-	const solver = new EHentai({ flaresolverrUrl: 'http://localhost:8191/v1', flaresolverrMaxTimeout: 1000 })
-	expect((await solver.random()).id).toBe('123')
-	expect(fetch.mock.calls[0]?.[0]).toBe('http://localhost:8191/v1')
 })
 
 test('ZIP media requires exact HTTPS hosts', () => {

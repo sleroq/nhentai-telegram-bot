@@ -1,5 +1,4 @@
 import { z } from 'zod'
-import resolveSourceRequestOptions from './src/sources/request-options.js'
 
 const hash = z.string().regex(/^[a-zA-Z0-9_-]*$/)
 const environment = z.object({
@@ -24,6 +23,5 @@ export function readConfig() {
 		source: env.DEFAULT_SOURCE,
 		apiKey: env.NHENTAI_API_KEY,
 		iv: { nhentai: env.NHENTAI_IV_HASH, ehentai: env.EHENTAI_IV_HASH },
-		requests: resolveSourceRequestOptions(),
 	}
 }
