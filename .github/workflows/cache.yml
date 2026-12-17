@@ -1,0 +1,39 @@
+name: Cache
+
+on:
+  push:
+    branches: [master]
+    tags: ['**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cache:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+
+      - name: Build bot
+        id: build
+        run: |
+          path=$(nix build .#packages.x86_64-linux.default --no-link --print-out-paths -L)
+          echo "path=$path" >> "$GITHUB_OUTPUT"
+
+      - name: Install Attic
+        run: nix profile add --inputs-from . nixpkgs#attic-client
+
+      - name: Push bot closure
+        env:
+          ATTIC_TOKEN: ${{ secrets.ATTIC_TOKEN }}
+          BOT_PATH: ${{ steps.build.outputs.path }}
+        run: |
+          XDG_CONFIG_HOME=$(mktemp -d)
+          export XDG_CONFIG_HOME
+          trap 'rm -rf "$XDG_CONFIG_HOME"' EXIT
+          attic login cumserver https://cache.cum.army/ "$ATTIC_TOKEN"
+          attic push cumserver:nhentai-telegram-bot "$BOT_PATH"
