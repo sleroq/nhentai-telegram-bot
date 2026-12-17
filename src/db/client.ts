@@ -70,6 +70,13 @@ function migrate(sqlite: Database) {
 			FOREIGN KEY (manga_id) REFERENCES manga(id) ON DELETE CASCADE
 		);
 
+		CREATE TABLE IF NOT EXISTS user_search_opens (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+			manga_id TEXT NOT NULL REFERENCES manga(id) ON DELETE CASCADE,
+			UNIQUE(user_id, manga_id)
+		);
+
 		CREATE TABLE IF NOT EXISTS user_search_history (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			user_id TEXT NOT NULL,

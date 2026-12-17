@@ -3,7 +3,7 @@ import { z } from 'zod'
 import { galleryKey } from '../models/gallery.js'
 import type { Gallery, GalleryRef, Provider } from '../sources/index.js'
 import type { BotDatabase } from './client.js'
-import { mangaTable, userFavoritesTable, userHistoryTable, usersTable } from './schema.js'
+import { mangaTable, userFavoritesTable, userHistoryTable, userSearchOpensTable, usersTable } from './schema.js'
 
 const settingsSchema = z.object({
 	search_sorting: z.enum(['date', 'popular']).catch('date'),
@@ -47,7 +47,7 @@ export function makeStore(db: BotDatabase) {
 		return find(galleryKey(ref)) ?? (ref.source === 'ehentai' ? find('ehentai.io_' + ref.id) : undefined)
 	}
 
-	function favoriteKey(userId: string, ref: GalleryRef) {
+	function userGalleryKey(userId: string, ref: GalleryRef) {
 		const mangaId = ref.source === 'ehentai' ? rowFor(ref)?.id ?? galleryKey(ref) : galleryKey(ref)
 		return { userId, mangaId }
 	}
@@ -56,12 +56,25 @@ export function makeStore(db: BotDatabase) {
 		return and(eq(userFavoritesTable.userId, key.userId), eq(userFavoritesTable.mangaId, key.mangaId))
 	}
 
+	function galleryList(table: typeof userFavoritesTable | typeof userSearchOpensTable, userId: string, offset: number, limit: number) {
+		const order = 'createdAt' in table ? table.createdAt : table.id
+		return db.select({ key: mangaTable.id, title: mangaTable.title, thumbnail: mangaTable.thumbnail }).from(table)
+			.innerJoin(mangaTable, eq(mangaTable.id, table.mangaId))
+			.where(eq(table.userId, userId))
+			.orderBy(desc(order), desc(table.mangaId))
+			.limit(limit).offset(offset).all()
+			.map(({ key, title, thumbnail }) => ({
+				source: key.startsWith('nhentai.net_') ? 'nhentai' as const : 'ehentai' as const,
+				id: key.split('_')[1]!, title, thumbnail,
+			}))
+	}
+
 	return {
 		isFavorite(userId: string, ref: GalleryRef) {
-			return !!db.select().from(userFavoritesTable).where(favoriteMatch(favoriteKey(userId, ref))).get()
+			return !!db.select().from(userFavoritesTable).where(favoriteMatch(userGalleryKey(userId, ref))).get()
 		},
 		setFavorite(userId: string, ref: GalleryRef, saved: boolean) {
-			const key = favoriteKey(userId, ref)
+			const key = userGalleryKey(userId, ref)
 			if (saved) {
 				ensureUser(userId)
 				db.insert(userFavoritesTable).values({ ...key, createdAt: now() }).onConflictDoNothing().run()
@@ -70,15 +83,20 @@ export function makeStore(db: BotDatabase) {
 			}
 		},
 		favorites(userId: string, offset: number, limit: number) {
-			return db.select({ key: mangaTable.id, title: mangaTable.title }).from(userFavoritesTable)
-				.innerJoin(mangaTable, eq(mangaTable.id, userFavoritesTable.mangaId))
-				.where(eq(userFavoritesTable.userId, userId))
-				.orderBy(desc(userFavoritesTable.createdAt), desc(userFavoritesTable.mangaId))
-				.limit(limit).offset(offset).all()
-				.map(({ key, title }) => ({
-					source: key.startsWith('nhentai.net_') ? 'nhentai' as const : 'ehentai' as const,
-					id: key.split('_')[1]!, title,
-				}))
+			return galleryList(userFavoritesTable, userId, offset, limit)
+		},
+		recordSearchOpen(userId: string, ref: GalleryRef) {
+			ensureUser(userId)
+			// Use the new sequence number on reopens so recent selections sort first.
+			db.insert(userSearchOpensTable).values(userGalleryKey(userId, ref)).onConflictDoUpdate({
+				target: [userSearchOpensTable.userId, userSearchOpensTable.mangaId], set: { id: sql`excluded.id` },
+			}).run()
+		},
+		searchHistory(userId: string, offset: number, limit: number) {
+			return galleryList(userSearchOpensTable, userId, offset, limit)
+		},
+		clearSearchHistory(userId: string) {
+			db.delete(userSearchOpensTable).where(eq(userSearchOpensTable.userId, userId)).run()
 		},
 		settings(id: string) {
 			const row = db.select({ settings: usersTable.settings }).from(usersTable).where(eq(usersTable.id, id)).get()

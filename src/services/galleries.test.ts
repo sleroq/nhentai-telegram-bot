@@ -42,7 +42,7 @@ test('legacy cache and the default provider never share IDs, history, favorites 
 		const chat = { type: 'private' as const, id: 1, first_name: 'Test' }
 		store.setFavorite('1', old, true)
 		store.setFavorite('1', old, true)
-		expect(store.favorites('1', 0, 8)).toEqual([{ source: 'ehentai', id: '42', title: 'Legacy' }])
+		expect(store.favorites('1', 0, 8)).toEqual([{ source: 'ehentai', id: '42', title: 'Legacy', thumbnail: '' }])
 		expect(store.favorites('2', 0, 8)).toEqual([])
 		expect(render(old, chat).options.reply_markup.inline_keyboard.at(-1)).toMatchObject([
 			{ text: 'Original' }, { text: '❤️', callback_data: 'fav:remove:ehentai:42' },

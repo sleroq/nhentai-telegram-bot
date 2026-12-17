@@ -12,10 +12,11 @@ export default function help(source: Provider) {
 		'/rand — random gallery',
 		'/favorites — galleries you saved with 🤍 (private chat)',
 		'/zip <id or link> — download pages (max 49 MB)',
-		'/settings — search and random preferences',
+		'/settings — search, clear history and random preferences',
 		'/help — show commands',
 		'',
 		'Inline search: @' + ctx.me.username + ' <query>',
+		'Leave it empty for favorites and recent results, or use /f for favorites and /h for search history.',
 		...(ctx.match === '' && ctx.msg.text.startsWith('/help') ? ['', 'Donations', donation] : []),
 	].join('\n'), {
 		reply_markup: new InlineKeyboard().switchInlineCurrent('Search', '').url('GitHub', 'https://github.com/sleroq/nhentai-telegram-bot'),

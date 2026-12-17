@@ -1,6 +1,6 @@
 # Telegram gallery bot
 
-Bun, grammY long polling and SQLite. Supports inline search, gallery IDs and links, random selection, per-user settings and ZIP downloads. The old favorites and history tables are preserved; there is no favorites or history browser.
+Bun, grammY long polling and SQLite. Supports inline search, gallery IDs and links, random selection, per-user settings and ZIP downloads. Empty inline searches show personal favorites (/f) and recently selected results (/h). Clear search history in /settings without resetting /rand.
 
 ## Local development
 
@@ -8,7 +8,7 @@ Use Bun 1.4.5. Set the following in a local, untracked `.env` (Bun loads it auto
 
 | Variable | Description |
 |---|---|
-| BOT_TOKEN | Required. Get a token from [BotFather](https://t.me/BotFather). Enable inline mode for search and set /setinlinefeedback to 100% for automatic details. |
+| BOT_TOKEN | Required. Get a token from [BotFather](https://t.me/BotFather). Enable inline mode for search and set /setinlinefeedback to 100% for automatic details and search history. |
 | NHENTAI_API_KEY | Required for the default [nhentai API v2](https://nhentai.net/api/v2/docs). Generate a key in [account settings](https://nhentai.net/user/settings#apikeys). Use the raw key, without the Key prefix. |
 | DEFAULT_SOURCE | nhentai (default) or ehentai. Bare IDs, search and random use this provider; explicit gallery links keep their own provider. |
 | SQLITE_PATH | Writable database, default ./data/bot.sqlite. Back up existing databases before first start; startup adds a metadata column. |

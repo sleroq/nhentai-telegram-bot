@@ -58,6 +58,16 @@ export const userHistoryTable = sqliteTable(
 	(table) => [primaryKey({ columns: [table.userId, table.mangaId] })]
 )
 
+export const userSearchOpensTable = sqliteTable(
+	'user_search_opens',
+	{
+		id: integer('id').primaryKey({ autoIncrement: true }),
+		userId: text('user_id').notNull(),
+		mangaId: text('manga_id').notNull(),
+	},
+	(table) => [uniqueIndex('user_search_opens_user_manga_idx').on(table.userId, table.mangaId)]
+)
+
 export const userSearchHistoryTable = sqliteTable('user_search_history', {
 	id: integer('id').primaryKey({ autoIncrement: true }),
 	userId: text('user_id').notNull(),

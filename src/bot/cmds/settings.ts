@@ -15,11 +15,12 @@ function menu(settings: Settings) {
 	}
 	keyboard.row().text(check(settings.random_locally) + 'Random from cache only', 'settings:toggle_random_local')
 		.row().text(check(settings.can_repeat_in_random) + 'Allow random repeats', 'settings:toggle_random_repeat')
+		.row().text('Clear search history', 'settings:clear_history')
 		.row().text('Reset defaults', 'settings:reset')
 	return { reply_markup: keyboard }
 }
 
-const title = 'Settings · search order, result type and /rand'
+const title = 'Settings · search, history and /rand'
 
 export default function settings(store: Store) {
 	const composer = new Composer()
@@ -28,11 +29,23 @@ export default function settings(store: Store) {
 		return ctx.reply(title, menu(store.settings(String(ctx.from.id))))
 	})
 	composer.callbackQuery(/^settings:(.+)$/, async ctx => {
-		if (ctx.chat?.type !== 'private') return ctx.answerCallbackQuery('Open /settings in private chat.')
+		if (ctx.chat?.type !== 'private' || ctx.chat.id !== ctx.from.id) return ctx.answerCallbackQuery('Open /settings in private chat.')
 		const id = String(ctx.from.id)
 		const next = store.settings(id)
 		const before = JSON.stringify(next)
 		switch (ctx.match[1]) {
+		case 'clear_history':
+			await ctx.answerCallbackQuery()
+			return ctx.editMessageText('Clear your search history? Favorites and /rand history will stay unchanged.', {
+				reply_markup: new InlineKeyboard().text('Cancel', 'settings:cancel_clear').text('Yes, clear history', 'settings:confirm_clear'),
+			})
+		case 'confirm_clear':
+			store.clearSearchHistory(id)
+			await ctx.answerCallbackQuery('Search history cleared')
+			return ctx.editMessageText(title, menu(next))
+		case 'cancel_clear':
+			await ctx.answerCallbackQuery()
+			return ctx.editMessageText(title, menu(next))
 		case 'sort_date': next.search_sorting = 'date'; break
 		case 'sort_popular': next.search_sorting = 'popular'; break
 		case 'type_article': next.search_type = 'article'; break
