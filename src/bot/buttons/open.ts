@@ -11,7 +11,7 @@ export default function open(galleries: Galleries, render: Render) {
 		const source = ctx.match[1] === 'nhentai' ? 'nhentai' : 'ehentai'
 		try {
 			const gallery = await galleries.lookup({ source, id: ctx.match[2]! })
-			const { text, options } = render(gallery)
+			const { text, options } = render(gallery, ctx.chat)
 			await ctx.editMessageText(text, options)
 		} catch (error) {
 			if (!(error instanceof SourceError)) throw error

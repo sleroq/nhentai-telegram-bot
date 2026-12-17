@@ -17,7 +17,7 @@ const galleries = makeGalleries(store, {
 	nhentai: new NHentai(config.apiKey),
 	ehentai: new EHentai(),
 }, config.source)
-const bot = makeBot(config.token, logger, galleries, store, makeRenderer(config.iv))
+const bot = makeBot(config.token, logger, galleries, store, makeRenderer(config.iv, store))
 
 try {
 	await bot.init()

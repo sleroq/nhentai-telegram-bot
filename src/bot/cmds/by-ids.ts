@@ -14,7 +14,7 @@ export async function byIds(ctx: Context, input: string, galleries: Galleries, r
 	if (refs.length > 20) return ctx.reply('Send up to 20 IDs or gallery links at once.')
 	for (const ref of refs) {
 		try {
-			const { text, options } = render(await galleries.lookup(ref))
+			const { text, options } = render(await galleries.lookup(ref), ctx.chat)
 			await ctx.reply(text, options)
 		} catch (error) {
 			if (!(error instanceof SourceError)) throw error

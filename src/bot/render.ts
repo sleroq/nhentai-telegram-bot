@@ -1,4 +1,5 @@
-import { InlineKeyboard } from 'grammy'
+import { InlineKeyboard, type Context } from 'grammy'
+import type { Store } from '../db/store.js'
 import { galleryURL } from '../models/gallery.js'
 import type { SourceError, GalleryRef, Gallery, Summary, Provider } from '../sources/index.js'
 
@@ -26,8 +27,8 @@ export function previewURL(ref: GalleryRef, hash: string) {
 	return url.href
 }
 
-export function makeRenderer(hashes: Record<Provider, string>) {
-	return (gallery: Summary | Gallery) => {
+export function makeRenderer(hashes: Record<Provider, string>, store: Pick<Store, 'isFavorite'>) {
+	return (gallery: Summary | Gallery, chat?: Context['chat']) => {
 		const url = galleryURL(gallery)
 		const preview = previewURL(gallery, hashes[gallery.source])
 		const title = Array.from(gallery.title).slice(0, 256).join('') || gallery.id
@@ -41,7 +42,10 @@ export function makeRenderer(hashes: Record<Provider, string>) {
 			}
 			keyboard.switchInlineCurrent('Search', '').row()
 		}
-		keyboard.url('Original', url)
+		// Group and inline keyboards are shared. Never display one user's favorites there.
+		const saved = chat?.type === 'private' ? store.isFavorite(String(chat.id), gallery) : undefined
+		const action = saved === undefined ? 'toggle' : saved ? 'remove' : 'add'
+		keyboard.url('Original', url).text(saved ? '❤️' : '🤍', 'fav:' + action + ':' + gallery.source + ':' + gallery.id)
 		return { text, options: { parse_mode: 'HTML' as const, reply_markup: keyboard } }
 	}
 }

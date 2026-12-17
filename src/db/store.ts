@@ -1,9 +1,9 @@
-import { eq, sql } from 'drizzle-orm'
+import { and, desc, eq, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { galleryKey } from '../models/gallery.js'
 import type { Gallery, GalleryRef, Provider } from '../sources/index.js'
 import type { BotDatabase } from './client.js'
-import { mangaTable, userHistoryTable, usersTable } from './schema.js'
+import { mangaTable, userFavoritesTable, userHistoryTable, usersTable } from './schema.js'
 
 const settingsSchema = z.object({
 	search_sorting: z.enum(['date', 'popular']).catch('date'),
@@ -47,7 +47,39 @@ export function makeStore(db: BotDatabase) {
 		return find(galleryKey(ref)) ?? (ref.source === 'ehentai' ? find('ehentai.io_' + ref.id) : undefined)
 	}
 
+	function favoriteKey(userId: string, ref: GalleryRef) {
+		const mangaId = ref.source === 'ehentai' ? rowFor(ref)?.id ?? galleryKey(ref) : galleryKey(ref)
+		return { userId, mangaId }
+	}
+
+	function favoriteMatch(key: { userId: string, mangaId: string }) {
+		return and(eq(userFavoritesTable.userId, key.userId), eq(userFavoritesTable.mangaId, key.mangaId))
+	}
+
 	return {
+		isFavorite(userId: string, ref: GalleryRef) {
+			return !!db.select().from(userFavoritesTable).where(favoriteMatch(favoriteKey(userId, ref))).get()
+		},
+		setFavorite(userId: string, ref: GalleryRef, saved: boolean) {
+			const key = favoriteKey(userId, ref)
+			if (saved) {
+				ensureUser(userId)
+				db.insert(userFavoritesTable).values({ ...key, createdAt: now() }).onConflictDoNothing().run()
+			} else {
+				db.delete(userFavoritesTable).where(favoriteMatch(key)).run()
+			}
+		},
+		favorites(userId: string, offset: number, limit: number) {
+			return db.select({ key: mangaTable.id, title: mangaTable.title }).from(userFavoritesTable)
+				.innerJoin(mangaTable, eq(mangaTable.id, userFavoritesTable.mangaId))
+				.where(eq(userFavoritesTable.userId, userId))
+				.orderBy(desc(userFavoritesTable.createdAt), desc(userFavoritesTable.mangaId))
+				.limit(limit).offset(offset).all()
+				.map(({ key, title }) => ({
+					source: key.startsWith('nhentai.net_') ? 'nhentai' as const : 'ehentai' as const,
+					id: key.split('_')[1]!, title,
+				}))
+		},
 		settings(id: string) {
 			const row = db.select({ settings: usersTable.settings }).from(usersTable).where(eq(usersTable.id, id)).get()
 			return decode(row?.settings ?? null, settingsSchema)

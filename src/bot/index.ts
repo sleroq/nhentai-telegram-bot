@@ -6,6 +6,7 @@ import type { Galleries } from '../services/galleries.js'
 import { SourceError } from '../sources/index.js'
 import open from './buttons/open.js'
 import { byIds } from './cmds/by-ids.js'
+import favorites from './cmds/favorites.js'
 import help from './cmds/help.js'
 import rand from './cmds/rand.js'
 import settings from './cmds/settings.js'
@@ -35,7 +36,7 @@ export function makeBot(token: string, logger: Logger, galleries: Galleries, sto
 		}
 	})
 
-	bot.use(help(galleries.source), settings(store))
+	bot.use(help(galleries.source), settings(store), favorites(galleries, store, render))
 	const cooldown = new Set<number>()
 	bot.on('message:text', async (ctx, next) => {
 		if (ctx.msg.via_bot?.id === ctx.me.id) return

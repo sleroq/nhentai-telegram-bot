@@ -10,6 +10,7 @@ export default function help(source: Provider) {
 		'Send up to 20 IDs or gallery links, separated by spaces or commas.',
 		'/id <id or link> — gallery details',
 		'/rand — random gallery',
+		'/favorites — galleries you saved with 🤍 (private chat)',
 		'/zip <id or link> — download pages (max 49 MB)',
 		'/settings — search and random preferences',
 		'/help — show commands',
