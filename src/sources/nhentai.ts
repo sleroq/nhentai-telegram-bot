@@ -1,105 +1,93 @@
-import { IncomingHttpHeaders } from 'http'
-import * as nhentai from 'nhentai'
-import { CookieJar } from 'tough-cookie'
-import Doujin, { Tag } from './doujin.js'
-import { NotFoundError, searchResult, Source } from './index.js'
-import resolveSourceRequestOptions, { SourceRequestOptions } from './request-options.js'
+import { z } from 'zod'
+import { version } from '../../package.json'
+import { request } from './http.js'
+import { SourceError, type Gallery, type Source, type Sort } from './index.js'
 
-export interface NHentaiOptions {
-	baseUrl?: string
-	cookieJar?: CookieJar
-	headers?: IncomingHttpHeaders
-	requestOptions?: Partial<SourceRequestOptions>
+const idSchema = z.int().positive().transform(String)
+const randomSchema = z.object({ id: idSchema })
+const searchSchema = z.object({
+	num_pages: z.int().nonnegative(),
+	result: z.array(z.object({
+		id: idSchema,
+		english_title: z.string(),
+		japanese_title: z.string().nullish(),
+		thumbnail: z.string().min(1),
+		blacklisted: z.boolean().optional(),
+	})),
+})
+const detailSchema = z.object({
+	id: idSchema,
+	title: z.object({ pretty: z.string(), english: z.string(), japanese: z.string().nullish() }),
+	thumbnail: z.object({ path: z.string().min(1) }),
+	num_pages: z.int().positive(),
+	pages: z.array(z.object({ number: z.int().positive(), path: z.string().min(1) })).default([]),
+	tags: z.array(z.object({ type: z.string(), name: z.string() })),
+})
+
+// Numbered origins from /api/v2/cdn. Never send the API key to media hosts.
+export function isNhentaiImage(url: string) {
+	return /^https:\/\/[it]\d*\.nhentai\.net\/galleries\//.test(url)
+}
+
+function media(path: string, kind: 't' | 'i') {
+	const url = URL.parse(path, 'https://' + kind + '1.nhentai.net/')
+	if (!url || !isNhentaiImage(url.href)) throw new SourceError('invalid')
+	url.pathname = url.pathname.replace(/(\.webp){2,}$/i, '.webp')
+	return url.href
 }
 
 export default class NHentai implements Source {
-	baseUrl: string
-	cookieJar: CookieJar
-	headers: IncomingHttpHeaders
-	private api: nhentai.API
+	constructor(private readonly apiKey: string, private readonly get = request) {}
 
-	constructor(options?: NHentaiOptions) {
-		this.baseUrl = options?.baseUrl || 'https://nhentai.net'
-		this.cookieJar = options?.cookieJar || new CookieJar()
-		this.headers = options?.headers || {}
-
-		const requestOptions = resolveSourceRequestOptions(options?.requestOptions)
-
-		this.api = new nhentai.API(
-			requestOptions.flaresolverrUrl
-				? { flaresolverrUrl: requestOptions.flaresolverrUrl }
-				: undefined
-		)
+	private async read<T>(path: string, schema: z.ZodType<T>): Promise<T> {
+		if (!this.apiKey) throw new SourceError('auth')
+		const response = await this.get('https://nhentai.net/api/v2/' + path, {
+			redirect: 'error',
+			headers: {
+				Authorization: 'Key ' + this.apiKey,
+				'User-Agent': 'nhentai-telegram-bot/' + version + ' (https://github.com/sleroq/nhentai-telegram-bot)',
+			},
+		})
+		const result = schema.safeParse(await response.json().catch(() => null))
+		if (!result.success) throw new SourceError('invalid')
+		return result.data
 	}
 
-	async doujin(identifier: string): Promise<Doujin> {
-		const doujin = await this.api.fetchDoujin(identifier)
-		if (!doujin) {
-			throw new NotFoundError('Doujin not found: ' + identifier)
+	async doujin(id: string): Promise<Gallery> {
+		if (!/^[1-9]\d*$/.test(id)) throw new SourceError('invalid')
+		const data = await this.read('galleries/' + id, detailSchema)
+		if (data.id !== id) throw new SourceError('invalid')
+		function names(type: string) {
+			return data.tags.filter(tag => tag.type === type).map(tag => tag.name)
 		}
-
-		return this.mapDoujin(doujin)
-	}
-
-	async random(): Promise<Doujin> {
-		const doujin = await this.api.randomDoujin()
-		return this.mapDoujin(doujin)
-	}
-
-	async search(query: string, page = 1): Promise<searchResult> {
-		const result = await this.api.search(query, { page })
-
-		const results = result.doujins.map((d) => ({
-			id: d.id.toString(),
-			url: d.url,
-			thumbnail: d.thumbnail.url,
-			caption: d.titles.pretty || d.titles.english || d.titles.japanese,
-		}))
-
+		const pages = data.pages.sort((a, b) => a.number - b.number)
+		const complete = pages.length === data.num_pages && pages.every((page, index) => page.number === index + 1)
 		return {
-			results,
-			total: result.numPages * result.doujinsPerPage,
+			source: 'nhentai', id,
+			title: data.title.pretty || data.title.english || data.title.japanese || id,
+			thumbnail: media(data.thumbnail.path, 't'),
+			pages: data.num_pages,
+			images: complete ? pages.map(page => media(page.path, 'i')) : [],
+			tags: names('tag'), artists: names('artist'), characters: names('character'), categories: names('category'),
 		}
 	}
 
-	private mapDoujin(doujin: nhentai.Doujin): Doujin {
-		const pages = doujin.pages.map((p) => p.url)
+	async random() {
+		const { id } = await this.read('galleries/random', randomSchema)
+		return this.doujin(id)
+	}
 
-		const mapTags = (tags: nhentai.Tag[]): Tag[] =>
-			tags.map((t) => ({
-				name: t.name,
-				url: t.url,
-			}))
-
+	async search(query: string, page: number, sort: Sort) {
+		const params = new URLSearchParams({ query, page: String(page), sort })
+		const data = await this.read('search?' + params, searchSchema)
 		return {
-			id: doujin.id.toString(),
-			url: doujin.url,
-			pages,
-			thumbnail: doujin.cover.url,
-			title: {
-				translated: {
-					full: doujin.titles.english || doujin.titles.pretty,
-					pretty: doujin.titles.pretty || doujin.titles.english,
-				},
-				original: {
-					full: doujin.titles.japanese || doujin.titles.english,
-					pretty: doujin.titles.japanese || doujin.titles.pretty,
-				},
-			},
-			details: {
-				parodies: mapTags(doujin.tags.parodies),
-				characters: mapTags(doujin.tags.characters),
-				tags: mapTags(doujin.tags.tags),
-				artists: mapTags(doujin.tags.artists),
-				groups: mapTags(doujin.tags.groups),
-				languages: mapTags(doujin.tags.languages),
-				categories: mapTags(doujin.tags.categories),
-				pages: doujin.length,
-				uploaded: {
-					datetime: doujin.uploadDate,
-					pretty: doujin.uploadDate.toLocaleString(),
-				},
-			},
+			hasNext: page < data.num_pages,
+			results: data.result.filter(item => !item.blacklisted).map(item => ({
+				source: 'nhentai' as const,
+				id: item.id,
+				title: item.english_title || item.japanese_title || item.id,
+				thumbnail: media(item.thumbnail, 't'),
+			})),
 		}
 	}
 }

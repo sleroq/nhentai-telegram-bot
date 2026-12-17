@@ -7,6 +7,7 @@ export const mangaTable = sqliteTable('manga', {
 	tags: text('tags').notNull(),
 	pages: integer('pages').notNull(),
 	thumbnail: text('thumbnail').notNull(),
+	metadata: text('metadata'),
 	previewTelegraphUrl: text('preview_telegraph_url').notNull(),
 	createdAt: integer('created_at').notNull(),
 	updatedAt: integer('updated_at').notNull(),

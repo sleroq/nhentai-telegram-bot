@@ -4,19 +4,19 @@ import { Database } from 'bun:sqlite'
 import { drizzle } from 'drizzle-orm/bun-sqlite'
 import * as schema from './schema.js'
 
-const sqlitePath = process.env['SQLITE_PATH'] ?? './data/bot.sqlite'
-const resolvedSqlitePath = path.resolve(sqlitePath)
+export function openDatabase(sqlitePath: string) {
+	if (sqlitePath !== ':memory:') fs.mkdirSync(path.dirname(path.resolve(sqlitePath)), { recursive: true })
+	const sqlite = new Database(sqlitePath, { create: true })
+	sqlite.run('PRAGMA journal_mode = WAL')
+	sqlite.run('PRAGMA foreign_keys = ON')
+	sqlite.run('PRAGMA busy_timeout = 5000')
+	sqlite.transaction(() => migrate(sqlite)).immediate()
+	return drizzle({ client: sqlite, schema })
+}
 
-fs.mkdirSync(path.dirname(resolvedSqlitePath), { recursive: true })
+export type BotDatabase = ReturnType<typeof openDatabase>
 
-const sqlite = new Database(resolvedSqlitePath)
-
-sqlite.run('PRAGMA journal_mode = WAL')
-sqlite.run('PRAGMA foreign_keys = ON')
-
-export const db = drizzle({ client: sqlite, schema })
-
-export async function ensureDatabaseReady() {
+function migrate(sqlite: Database) {
 	sqlite.exec(`
 		CREATE TABLE IF NOT EXISTS manga (
 			id TEXT PRIMARY KEY,
@@ -88,4 +88,10 @@ export async function ensureDatabaseReady() {
 			FOREIGN KEY (manga_id) REFERENCES manga(id) ON DELETE CASCADE
 		);
 	`)
+	const version = sqlite.query<{ user_version: number }, []>('PRAGMA user_version').get()?.user_version
+	if (version === 0) {
+		sqlite.exec('ALTER TABLE manga ADD COLUMN metadata TEXT; PRAGMA user_version = 1;')
+	} else if (version !== 1) {
+		throw new Error('Unsupported SQLite schema version')
+	}
 }

@@ -1,0 +1,21 @@
+~version: "2.1"
+
+?domain: nhentai\.net
+!path: /g/[0-9]+/?
+
+site_name: "nhentai"
+title: //div[@id="info"]/h1
+subtitle: //div[@id="info"]/h2
+
+# Keep only the numbered pages, in gallery order.
+$grid: //div[@id="thumbnail-container"]
+$pages: $grid//a[has-class("gallerythumb")]/img
+@set_attr(src, @data-src): $pages/self::img[normalize-space(@data-src)]
+@replace("^(https?://|//)t([0-9]*)[.]nhentai[.]net/", "https://i$2.nhentai.net/"): $pages/@src
+@replace("/([0-9]+)t[.]", "/$1."): $pages/@src
+@replace("([.](?:jpe?g|png|gif|webp|avif))(?:[.]webp)+$", "$1"): $pages/@src
+@append(<article>): $grid
+$gallery: $@
+@append_to($gallery): $pages
+body: $gallery/self::article[img]
+@wrap(<figure>): $body/img

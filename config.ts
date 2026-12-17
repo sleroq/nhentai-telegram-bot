@@ -1,47 +1,29 @@
-export default {
-	bot_username: 'nhentai_searchbot',
-	// This will be used to sign telegra.ph pages,
+import { z } from 'zod'
+import resolveSourceRequestOptions from './src/sources/request-options.js'
 
-	api_enabled: true,
-	// show some stats as json on api/ page (details in: api.js, express.js),
+const hash = z.string().regex(/^[a-zA-Z0-9_-]*$/)
+const environment = z.object({
+	BOT_TOKEN: z.string().trim().min(1),
+	SQLITE_PATH: z.string().min(1).default('./data/bot.sqlite'),
+	DEFAULT_SOURCE: z.enum(['nhentai', 'ehentai']).default('nhentai'),
+	NHENTAI_API_KEY: z.string().trim().default(''),
+	NHENTAI_IV_HASH: hash.default('5c803b704c5d86'),
+	EHENTAI_IV_HASH: hash.default('cadd02903410b2'),
+})
 
-	donation_wallets: [
-		{
-			name:	 'Monero',
-			address: '85DLifC32dN3cYSBjF8ShgSYn6KD7WPAoSXEATyEVnQZW5mFxJDnMNacBvJ1qLHgVxjKQUXikb7cU4WXzp1Zc4gwMWDgMB8',
-		}
-	],
-	// Add donation message to /help command with donation_wallets,
-
-	express_get_slash:                 'Hello, love <3',
-	text_at_the_end_of_telegraph_page: 'Thanks for reading this chapter!',
-
-	pages_to_show_fix_button: 100,
-	// the number of pages in the manga required to add \'fix\' button to message.,
-
-	maximum_codes_from_one_message: 30,
-
-	show_favorites_as_gallery: false,
-	show_history_as_gallery:   false,
-	search_sorting_by_default: 'date',
-	// date / popular,
-
-	search_appearance_by_default: 'photo',
-	// article (same as gallery) / photo,
-
-	random_locally_by_default: true,
-	// about random locally https://telegra.ph/Settings-04-09,
-
-	can_repeat_in_random_by_default: true,
-
-	like_button_false: '🖤',
-	like_button_true:  '♥️',
-	check_mark:        '✅',
-
-	favorites_icon_inline:       'https://i.imgur.com/TmxG1Qr.png',
-	history_icon_inline:         'https://i.imgur.com/vQxvN28.jpeg',
-	next_page_icon_inline:       'https://i.imgur.com/3AMTdoA.png',
-	help_icon_inline:            'https://i.imgur.com/j2zt4j7.png',
-	sort_by_new_icon_inline:     'https://i.imgur.com/j2zt4j7.png',
-	sort_by_popular_icon_inline: 'https://i.imgur.com/j2zt4j7.png',
+export function readConfig() {
+	const result = environment.safeParse(process.env)
+	if (!result.success) throw new Error('Missing or invalid: ' + result.error.issues.map(issue => issue.path.join('.')).join(', '))
+	const env = result.data
+	if (env.DEFAULT_SOURCE === 'nhentai' && !env.NHENTAI_API_KEY) {
+		throw new Error('NHENTAI_API_KEY required for nhentai v2. See https://nhentai.net/user/settings#apikeys')
+	}
+	return {
+		token: env.BOT_TOKEN,
+		sqlitePath: env.SQLITE_PATH,
+		source: env.DEFAULT_SOURCE,
+		apiKey: env.NHENTAI_API_KEY,
+		iv: { nhentai: env.NHENTAI_IV_HASH, ehentai: env.EHENTAI_IV_HASH },
+		requests: resolveSourceRequestOptions(),
+	}
 }

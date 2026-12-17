@@ -1,73 +1,33 @@
-# Instant View template for ehentai.to
-# Based on Telegram Instant View format version 2.1
-
 ~version: "2.1"
 
-# Domain: ehentai.to
 ?domain: ehentai\.to
-
-#####   Body   #####
-
-body: //div[has-class("gm-gallery-page")]
-
-#####   Title   #####
-
-title: //div[has-class("gm-title-en")]
-
-#####   Subtitle   #####
-
-subtitle: //div[has-class("gm-title-jp")]
-
-#####   Description   #####
-
-description: //div[has-class("gm-title-en")]
-
-#####   Cover   #####
-
-$cover: //img[has-class("gm-cover-img")]
-@set_attr(src, @data-src): $cover
-@wrap(<figure>): $cover
-cover: $@
-
-#####   Meta   #####
+!path: /g/[0-9]+/?
 
 site_name: "E-Hentai"
+title: //div[has-class("gm-title-en")]
+subtitle: //div[has-class("gm-title-jp")]
+title: //div[@id="info"]/h1
+subtitle: //div[@id="info"]/h2
 
-#####   Fix lazy-loaded images #####
+$pages: //div[has-class("gm-thumb-grid")]//img[not(ancestor::noscript)]
+$length: //table[has-class("gm-meta-table")]//tr[td[normalize-space(.)="Length:"]]/td[has-class("gm-meta-value")]
+@if_not($pages) {
+  $pages: //div[@id="thumbnail-container"]//a[has-class("gallerythumb")]/img
+  $length: //div[@id="info"]/div[contains(., "pages")]
+}
 
-# Set src from data-src for all images
-@set_attr(src, @data-src): //img[@data-src]
+# Only promote numbered gallery thumbnails, not covers or related works.
+@set_attr(src, @data-src): $pages/self::img[normalize-space(@data-src)]
+@replace("/([0-9]+)t[.](jpe?g|png|gif|webp)([?#].*)?$", "/$1.$2$3"): $pages/@src
+@match("^((https?:)?//|/)[^?#]*/[0-9]+[.](jpe?g|png|gif|webp)([?#].*)?$"): $pages/@src
+$resolved: $@/..
 
-# Convert thumbnail URLs to full resolution (remove 't' before extension)
-@replace("t.jpg$", ".jpg"): //img/@src
-@replace("t.png$", ".png"): //img/@src
-@replace("t.gif$", ".gif"): //img/@src
-@replace("t.webp$", ".webp"): //img/@src
-@replace("t.jpeg$", ".jpeg"): //img/@src
-
-#####   Unwrap images from links #####
-
-# Split the parent <a> tag to move images outside
-@split_parent: //a/img
-
-# Remove empty <a> tags
-@remove: //a[not(node())]
-
-#####   Remove navigation/UI elements #####
-
-@remove: //div[has-class("hp-nb")]
-@remove: //footer
-@remove: //div[@id="messages"]
-@remove: //div[has-class("gm-section-header")]
-@remove: //div[has-class("gm-actions")]
-@remove: //div[has-class("gm-comments-wrap")]
-@remove: //div[has-class("gm-related")]
-@remove: //span[has-class("gm-tag-count")]
-@remove: //div[has-class("gm-thumb-num")]
-
-#####   Final cleanup #####
-
-@remove: //script
-@remove: //style
-@remove: //comment()
-@remove: //div[contains(@style, "display:none")]
+# Do not publish a partial grid as a complete gallery.
+@append(<article>): /html/body
+$gallery: $@
+@match("[0-9]+"): $length
+@append_to($gallery): $length
+@append_to($gallery): $resolved
+body: $gallery/self::article[img and count(img) = number(*[1])]
+@remove: $length
+@wrap(<figure>): $body/img

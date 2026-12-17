@@ -1,55 +1,37 @@
-import chooseSource from './choose-sources.js'
-import Doujin, {LightDoujin} from './doujin.js'
-import { CookieJar } from 'tough-cookie'
-import { IncomingHttpHeaders } from 'http'
-
-export interface searchResult {
-	results: LightDoujin[],
-	total: number
+export type Provider = 'ehentai' | 'nhentai'
+export type Sort = 'popular' | 'date'
+export interface GalleryRef {
+	source: Provider
+	id: string
 }
 
-export abstract class Source {
-	baseUrl: string
-	cookieJar: CookieJar
-	headers: IncomingHttpHeaders
-
-	protected constructor(
-		baseUrl: string,
-		cookieJar: CookieJar,
-		headers: IncomingHttpHeaders
-	) {
-		this.baseUrl = baseUrl
-		this.cookieJar = cookieJar
-		this.headers = headers
-	}
-
-  abstract doujin: (id: string) => Promise<Doujin>;
-  abstract random: () => Promise<Doujin>;
-  abstract search: (query: string, page?: number) => Promise<searchResult>;
+export interface Summary extends GalleryRef {
+	title: string
+	thumbnail: string
 }
 
-export class NotFoundError extends Error {
-	constructor(message?: string) {
-		super(message)
-	}
+export interface Gallery extends Summary {
+	pages: number
+	images: string[]
+	tags: string[]
+	artists: string[]
+	characters: string[]
+	categories: string[]
 }
 
-export default class HentaiAPI {
-	private declare source: Source
+export interface SearchResult {
+	results: Summary[]
+	hasNext: boolean
+}
 
-	constructor(source?: string) {
-		this.source = chooseSource(source)
-	}
+export interface Source {
+	doujin(id: string): Promise<Gallery>
+	random(): Promise<Gallery>
+	search(query: string, page: number, sort: Sort): Promise<SearchResult>
+}
 
-	async doujin(id: string): Promise<Doujin> {
-		return this.source.doujin(id)
-	}
-
-	async random(): Promise<Doujin> {
-		return this.source.random()
-	}
-
-	async search(query: string, page?: number): Promise<searchResult> {
-		return this.source.search(query, page)
+export class SourceError extends Error {
+	constructor(readonly kind: 'missing' | 'unavailable' | 'invalid' | 'auth' | 'limited' | 'exhausted') {
+		super(kind)
 	}
 }

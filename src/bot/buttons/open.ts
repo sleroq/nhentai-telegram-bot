@@ -1,26 +1,23 @@
 import { Composer } from 'grammy'
-import getDoujin from '../../lib/get-doujin.js'
+import type { Galleries } from '../../services/galleries.js'
+import { SourceError } from '../../sources/index.js'
+import { problem, type Render } from '../render.js'
 
-const composer = new Composer()
-
-composer.callbackQuery(/open_.+/gm, async ctx => {
-	const id = ctx.callbackQuery.data.split('_')[1]
-	if (!id) return
-
-	const doujin = await getDoujin(id)
-	await ctx.editMessageText(doujin.description, {
-		parse_mode: 'HTML',
-		reply_markup: {
-			inline_keyboard: [
-				[
-					{
-						text: 'Search',
-						switch_inline_query_current_chat: '',
-					},
-				],
-			]
+export default function open(galleries: Galleries, render: Render) {
+	const composer = new Composer()
+	composer.callbackQuery(/^open_(?:(nhentai|ehentai)_)?([1-9]\d{0,9})$/, async ctx => {
+		await ctx.answerCallbackQuery('Loading…')
+		// Unqualified buttons were issued by the old ehentai-only handler.
+		const source = ctx.match[1] === 'nhentai' ? 'nhentai' : 'ehentai'
+		try {
+			const gallery = await galleries.lookup({ source, id: ctx.match[2]! })
+			const { text, options } = render(gallery)
+			await ctx.editMessageText(text, options)
+		} catch (error) {
+			if (!(error instanceof SourceError)) throw error
+			const retry = render({ source, id: ctx.match[2]!, title: 'Retry', thumbnail: '' })
+			await ctx.editMessageText(problem(error), retry.options)
 		}
 	})
-})
-
-export default composer
+	return composer
+}

@@ -1,45 +1,24 @@
-import getDoujin from '../../lib/get-doujin.js'
-import Werror from '../../lib/error.js'
-import { NotFoundError } from '../../sources/index.js'
-import { Context } from 'grammy'
-import type { Logger } from 'pino'
+import type { Context } from 'grammy'
+import { parseRef } from '../../models/gallery.js'
+import type { Galleries } from '../../services/galleries.js'
+import { SourceError } from '../../sources/index.js'
+import { problem, type Render } from '../render.js'
 
-export default async function handleIDs<T extends Context>(
-	ids: string[],
-	ctx: T,
-	logger: Logger
-) {
-	for (const id of ids) {
-		let doujin
+export async function byIds(ctx: Context, input: string, galleries: Galleries, render: Render, explicit = false) {
+	const tokens = input.trim().split(/[\s,;]+/).filter(Boolean)
+	const refs = tokens.map(token => parseRef(token, galleries.source)).filter(ref => ref !== undefined)
+	if (!refs.length || (!explicit && refs.length !== tokens.length)) {
+		if (explicit) await ctx.reply('Usage: /id <id or gallery link>')
+		return
+	}
+	if (refs.length > 20) return ctx.reply('Send up to 20 IDs or gallery links at once.')
+	for (const ref of refs) {
 		try {
-			doujin = await getDoujin(id)
-		} catch (err) {
-			if (err instanceof Werror && err.cause instanceof NotFoundError) {
-				await ctx.reply(`doujin <code>${id}</code> is not found`, {
-					parse_mode: 'HTML',
-				})
-			}
-
-			logger.error(err, 'Error getting doujin with id: ' + id)
-			await ctx.reply('Error getting doujin <code>' + id + '</code>', {
-				parse_mode: 'HTML',
-			})
-
-			return
+			const { text, options } = render(await galleries.lookup(ref))
+			await ctx.reply(text, options)
+		} catch (error) {
+			if (!(error instanceof SourceError)) throw error
+			await ctx.reply(ref.id + ': ' + problem(error))
 		}
-
-		await ctx.reply(doujin.description, {
-			parse_mode: 'HTML',
-			reply_markup: {
-				inline_keyboard: [
-					[
-						{
-							text: 'Search',
-							switch_inline_query_current_chat: '',
-						},
-					],
-				],
-			},
-		})
 	}
 }

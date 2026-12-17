@@ -1,75 +1,38 @@
 {
   "name": "nhentai-telegram-bot",
   "version": "1.1.2",
-  "description": "A simple Bun-powered telegram app built on millions of broken APIs, instantly up and running (not always).",
+  "private": true,
   "type": "module",
-  "exports": "./src/server.js",
   "scripts": {
-    "test": "ava",
-    "build": "tsc",
-    "start": "bun run built/src/server.js",
-    "lint": "eslint .",
-    "lint:fix": "eslint . --fix",
-    "preview": "bun run build && bun run built/src/server.js"
+    "start": "bun src/server.ts",
+    "preview": "bun run build && bun run start",
+    "build": "tsc --noEmit",
+    "test": "bun test ./src",
+    "lint": "eslint src",
+    "lint:fix": "eslint src --fix"
   },
   "engines": {
-    "bun": ">=1.0.0"
+    "bun": ">=1.4.5"
   },
-  "packageManager": "bun@1.3.9",
+  "packageManager": "bun@1.4.5",
   "repository": {
-    "url": "https://github.com/iamdowner/nhentai-telegram-bot"
+    "url": "https://github.com/sleroq/nhentai-telegram-bot"
   },
   "license": "GPLv3",
-  "keywords": [
-    "hentai",
-    "nhentai",
-    "ehentai",
-    "telegram",
-    "bot"
-  ],
-  "ava": {
-    "typescript": {
-      "rewritePaths": {
-        "src/": "built/src/"
-      },
-      "compile": "tsc"
-    },
-    "concurrency": 5,
-    "files": [
-      "src/**/*.test.ts"
-    ]
-  },
   "devDependencies": {
-    "@ava/typescript": "^6.0.0",
-    "@sindresorhus/tsconfig": "^8.1.0",
-    "@types/adm-zip": "^0.5.7",
-    "@types/archiver": "^7.0.0",
-    "@types/bun": "^1.3.9",
-    "@types/cors": "^2.8.19",
-    "@types/express": "^5.0.6",
-    "@types/html-escaper": "^3.0.4",
-    "@types/i18n": "^0.13.12",
-    "@types/tough-cookie": "^4.0.5",
-    "@typescript-eslint/eslint-plugin": "^8.56.0",
-    "@typescript-eslint/parser": "^8.56.0",
-    "ava": "^6.4.1",
-    "eslint": "^10.0.1",
-    "typescript": "^5.9.3"
+    "@types/bun": "1.4.5",
+    "eslint": "^10.17.0",
+    "typescript": "~6.0.3",
+    "typescript-eslint": "^8.76.0"
   },
   "dependencies": {
-    "adm-zip": "^0.5.16",
+    "@grammyjs/auto-retry": "^2.0.2",
+    "@grammyjs/runner": "^2.0.3",
     "cheerio": "^1.2.0",
-    "cors": "^2.8.6",
-    "dotenv": "^17.3.1",
-    "drizzle-orm": "^0.44.6",
-    "express": "^5.2.1",
-    "got": "^14.6.6",
-    "grammy": "^1.40.0",
-    "html-escaper": "^3.0.3",
-    "i18next": "^25.8.13",
-    "isomorphic-fetch": "^3.0.0",
-    "nhentai": "^4.0.0",
-    "pino": "^10.3.1",
-    "tough-cookie": "^6.0.0"
+    "drizzle-orm": "^0.45.4",
+    "fflate": "^0.8.4",
+    "grammy": "^1.48.0",
+    "pino": "^10.4.0",
+    "zod": "^4.6.7"
   }
 }

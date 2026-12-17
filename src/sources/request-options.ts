@@ -4,53 +4,20 @@ export interface SourceRequestOptions {
 	flaresolverrMaxTimeout: number
 }
 
-const defaultFlaresolverrMaxTimeout = 60_000
-
-function normalizeFlareSolverrUrl(value?: string): string | undefined {
-	if (!value) {
-		return undefined
+export default function resolveSourceRequestOptions(env: Record<string, string | undefined> = process.env): SourceRequestOptions {
+	const endpoint = env.SOURCE_FLARESOLVERR_URL || env.FLARESOLVERR_URL
+	const url = endpoint ? URL.parse(endpoint) : undefined
+	if (endpoint && (!url || !['https:', 'http:'].includes(url.protocol))) {
+		throw new Error('Invalid FlareSolverr URL')
 	}
-
-	let parsed: URL
-	try {
-		parsed = new URL(value)
-	} catch {
-		return value
+	if (url?.pathname === '/') url.pathname = '/v1'
+	const timeout = Number(env.SOURCE_MAX_TIMEOUT_MS ?? 60000)
+	if (!Number.isInteger(timeout) || timeout < 1 || timeout > 120000) {
+		throw new Error('SOURCE_MAX_TIMEOUT_MS must be between 1 and 120000')
 	}
-
-	if (parsed.pathname === '/' || parsed.pathname === '') {
-		parsed.pathname = '/v1'
-	}
-
-	return parsed.toString()
-}
-
-function parseTimeout(value?: string): number {
-	if (!value) {
-		return defaultFlaresolverrMaxTimeout
-	}
-
-	const parsed = Number.parseInt(value, 10)
-	if (!Number.isFinite(parsed) || parsed <= 0) {
-		return defaultFlaresolverrMaxTimeout
-	}
-
-	return parsed
-}
-
-export default function resolveSourceRequestOptions(
-	overrides?: Partial<SourceRequestOptions>
-): SourceRequestOptions {
 	return {
-		flaresolverrUrl:
-			normalizeFlareSolverrUrl(overrides?.flaresolverrUrl)
-			?? normalizeFlareSolverrUrl(process.env['SOURCE_FLARESOLVERR_URL'])
-			?? normalizeFlareSolverrUrl(process.env['FLARESOLVERR_URL']),
-		flaresolverrProxyUrl:
-			overrides?.flaresolverrProxyUrl
-			?? process.env['SOURCE_PROXY_URL'],
-		flaresolverrMaxTimeout:
-			overrides?.flaresolverrMaxTimeout
-			?? parseTimeout(process.env['SOURCE_MAX_TIMEOUT_MS']),
+		flaresolverrUrl: url?.href,
+		flaresolverrProxyUrl: env.SOURCE_PROXY_URL || undefined,
+		flaresolverrMaxTimeout: timeout,
 	}
 }

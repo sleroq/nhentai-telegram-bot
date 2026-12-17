@@ -1,11 +1,20 @@
 {
-  "extends": "@sindresorhus/tsconfig",
   "compilerOptions": {
-    "outDir": "built/",
-    "target": "ES2021"
+    "target": "ESNext",
+    "module": "Preserve",
+    "types": [
+      "bun"
+    ],
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "skipLibCheck": true,
+    "noEmit": true,
+    "verbatimModuleSyntax": true
   },
   "include": [
     "src",
-    "config.js"
-  ],
+    "config.ts"
+  ]
 }

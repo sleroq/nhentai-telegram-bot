@@ -1,42 +1,30 @@
-import test from 'ava'
+import { expect, test } from 'bun:test'
 import NHentai from './nhentai.js'
 
-test('nhentai get doujin', async (t) => {
-	const c = new NHentai()
-	const doujin = await c.doujin('334430')
-
-	console.log(doujin)
-	console.log(doujin.details)
-
-	t.is(doujin.id, '334430')
-	t.assert(doujin.title.translated.pretty.length > 0)
-	t.assert(doujin.pages.length > 0)
-	t.assert(doujin.thumbnail.length > 0)
-	t.assert(doujin.details.pages > 0)
+test('v2 random resolves an ID to a gallery, preserving page order and CDN roles', async () => {
+	const source = new NHentai('fixture', async (url, options) => {
+		expect(new Headers(options?.headers).get('authorization')).toBe('Key fixture')
+		if (url.endsWith('/random')) return Response.json({ id: 7 })
+		expect(url).toBe('https://nhentai.net/api/v2/galleries/7')
+		return Response.json({
+			id: 7, title: { pretty: 'Example', english: 'Example' },
+			thumbnail: { path: '/galleries/71/thumb.webp' }, tags: [], num_pages: 2,
+			pages: [2, 1].map(number => ({ number, path: '/galleries/71/' + number + '.jpg' })),
+		})
+	})
+	const gallery = await source.random()
+	expect(gallery.images[0]).toBe('https://i1.nhentai.net/galleries/71/1.jpg')
+	expect(gallery.thumbnail).toBe('https://t1.nhentai.net/galleries/71/thumb.webp')
 })
 
-test('nhentai search', async (t) => {
-	const c = new NHentai()
-	const result = await c.search('elf', 1)
-
-	console.log(result)
-
-	t.assert(result.results.length > 0)
-	t.assert(result.total > 0)
-	const first = result.results[0]!
-	t.assert(first.id.length > 0)
-	t.assert(first.thumbnail.length > 0)
-})
-
-// Note: random may fail due to Cloudflare challenges on nhentai.net
-// The nhentai library recommends using FlareSolverr for this
-test.skip('nhentai random', async (t) => {
-	const c = new NHentai()
-	const doujin = await c.random()
-
-	console.log(doujin)
-
-	t.assert(doujin.id.length > 0)
-	t.assert(doujin.pages.length > 0)
-	t.assert(doujin.thumbnail.length > 0)
+test('v2 search uses list fields and page count, not detail fields', async () => {
+	const source = new NHentai('fixture', async url => {
+		expect(url).toEndWith('/search?query=a%26b&page=2&sort=popular')
+		return Response.json({ num_pages: 3, result: [
+			{ id: 42, english_title: 'Demo', thumbnail: '/galleries/13/thumb.jpg' },
+		] })
+	})
+	const page = await source.search('a&b', 2, 'popular')
+	expect(page.hasNext).toBe(true)
+	expect(page.results[0]?.id).toBe('42')
 })

@@ -1,455 +1,174 @@
-import { IncomingHttpHeaders } from 'http'
-import * as cheerio from 'cheerio'
-import got, { Response } from 'got'
-import { CookieJar } from 'tough-cookie'
-import Doujin from './doujin.js'
-import { NotFoundError, searchResult, Source } from './index.js'
-import Werror from '../lib/error.js'
-import resolveSourceRequestOptions, {
-	SourceRequestOptions,
-} from './request-options.js'
+import { load, type CheerioAPI } from 'cheerio'
+import { z } from 'zod'
+import { request } from './http.js'
+import { SourceError, type Gallery, type SearchResult, type Sort, type Source } from './index.js'
+import type { SourceRequestOptions } from './request-options.js'
 
-interface FlareSolverrSolution {
-  response: string;
-  status: number;
-  url: string;
+const origin = 'https://ehentai.to'
+const mediaHosts = new Set(['ehentai.to', 'i.ehentai.to', 't.ehentai.to', 'cdn.ehentai.to'])
+
+export function isEhentaiImage(url: string): boolean {
+	const parsed = URL.parse(url)
+	return !!parsed && parsed.protocol === 'https:' && !parsed.username && !parsed.password
+		&& !parsed.port && mediaHosts.has(parsed.hostname)
 }
 
-interface FlareSolverrResponse {
-  status: string;
-  message?: string;
-  solution?: FlareSolverrSolution;
+const solutionSchema = z.object({
+	status: z.literal('ok'),
+	solution: z.object({ status: z.number().int(), response: z.string(), url: z.string() }),
+})
+
+export default class EHentai implements Source {
+	constructor(private readonly options: SourceRequestOptions) {}
+
+	async doujin(id: string): Promise<Gallery> {
+		if (!validId(id)) throw new SourceError('invalid')
+		const { html, url } = await this.get(`${origin}/g/${id}/`)
+		if (galleryId(url) !== id) throw new SourceError('invalid')
+		return parseGallery(html, id)
+	}
+
+	async random(): Promise<Gallery> {
+		const { html, url } = await this.get(`${origin}/random/`)
+		return parseGallery(html, galleryId(url))
+	}
+
+	async search(query: string, page: number, sort: Sort): Promise<SearchResult> {
+		if (!Number.isSafeInteger(page) || page < 1) throw new SourceError('invalid')
+		const target = new URL('/search/', origin)
+		target.searchParams.set('q', query)
+		if (page > 1) target.searchParams.set('page', String(page))
+		if (sort === 'popular') target.searchParams.set('sort', 'popular')
+		const { html, url } = await this.get(target.href)
+		if (!/^\/search\/?$/.test(url.pathname)) throw new SourceError('invalid')
+		return parseSearch(html, url, page)
+	}
+
+	private async get(target: string) {
+		const { flaresolverrUrl, flaresolverrProxyUrl, flaresolverrMaxTimeout } = this.options
+		try {
+			if (!flaresolverrUrl) {
+				const response = await request(target)
+				return { url: siteUrl(response.url || target), html: await response.text() }
+			}
+			const response = await request(flaresolverrUrl, {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({
+					cmd: 'request.get', url: target, maxTimeout: flaresolverrMaxTimeout,
+					proxy: flaresolverrProxyUrl ? { url: flaresolverrProxyUrl } : undefined,
+				}),
+			}, flaresolverrMaxTimeout + 5000)
+			const result = solutionSchema.safeParse(await response.json())
+			if (!result.success) throw new SourceError('unavailable')
+			const { status, url, response: html } = result.data.solution
+			if (status === 404) throw new SourceError('missing')
+			if (status === 429) throw new SourceError('limited')
+			if (status === 401 || status === 403) throw new SourceError('auth')
+			if (status !== 200) throw new SourceError('unavailable')
+			return { url: siteUrl(url), html }
+		} catch (error) {
+			if (error instanceof SourceError) throw error
+			throw new SourceError('unavailable')
+		}
+	}
 }
 
-interface ResponseLike {
-  body: string;
-  statusCode: number;
-  url: string;
+function siteUrl(value: string, base?: URL): URL {
+	const url = URL.parse(value, base?.href)
+	if (!url || url.origin !== origin || url.protocol !== 'https:' || url.username || url.password) {
+		throw new SourceError('invalid')
+	}
+	return url
 }
 
-export default class eHentai implements Source {
-	baseUrl: string
-	cookieJar: CookieJar
-	headers: IncomingHttpHeaders
-	flaresolverrUrl?: string
-	flaresolverrProxyUrl?: string
-	flaresolverrMaxTimeout: number
+function validId(id: string | undefined): id is string {
+	return typeof id === 'string' && /^[1-9]\d*$/.test(id) && Number.isSafeInteger(Number(id))
+}
 
-	constructor(
-		baseUrl?: string,
-		cookieJar?: CookieJar,
-		headers?: IncomingHttpHeaders,
-		requestOptions?: Partial<SourceRequestOptions>,
-	) {
-		const sourceRequestOptions = resolveSourceRequestOptions(requestOptions)
+function galleryId(url: URL): string {
+	const id = /^\/g\/(\d+)\/?$/.exec(url.pathname)?.[1]
+	if (!validId(id)) throw new SourceError('invalid')
+	return id
+}
 
-		this.baseUrl = baseUrl || 'https://ehentai.to'
-		this.cookieJar = cookieJar || new CookieJar()
-		this.headers = headers || {}
-		this.flaresolverrUrl = sourceRequestOptions.flaresolverrUrl
-		this.flaresolverrProxyUrl = sourceRequestOptions.flaresolverrProxyUrl
-		this.flaresolverrMaxTimeout = sourceRequestOptions.flaresolverrMaxTimeout
+function imageUrl(attrs?: Record<string, string>): string {
+	const value = [attrs?.['data-src'], attrs?.src].find(src => src?.trim() && !src.startsWith('data:'))
+	if (!value) return ''
+	const url = URL.parse(value, origin)
+	return url && isEhentaiImage(url.href) ? url.href : ''
+}
+
+function parseGallery(html: string, id: string): Gallery {
+	const $ = load(html)
+	const title = $('.gm-title-en').first().text().trim() || $('#info h1').first().text().trim()
+		|| $('.gm-title-jp, #info h2').first().text().trim()
+	if (!title) throw new SourceError('invalid')
+
+	const images: string[] = []
+	let firstThumb = ''
+	for (const node of $('.gm-thumb-grid img, #thumbnail-container a.gallerythumb img')) {
+		const thumb = imageUrl(node.attribs)
+		if (!thumb) throw new SourceError('invalid')
+		firstThumb ||= thumb
+		const url = new URL(thumb)
+		const match = /\/(\d+)t?\.(jpe?g|png|gif|webp|avif)$/i.exec(url.pathname)
+		if (!match || Number(match[1]) !== images.length + 1) throw new SourceError('invalid')
+		url.pathname = url.pathname.replace(/t(?=\.[^.]+$)/i, '')
+		images.push(url.href)
 	}
+	if (!images.length) throw new SourceError('invalid')
+	validateLength($, images.length)
+	const thumbnail = imageUrl($('.gm-cover-img, #cover img').first()[0]?.attribs) || firstThumb
+	return { source: 'ehentai', id, title, thumbnail, pages: images.length, images, ...parseTags($) }
+}
 
-	async doujin(identifier: string): Promise<Doujin> {
-		let response: ResponseLike
-		try {
-			response = await this.requestGet(this.baseUrl + '/g/' + identifier + '/')
-		} catch (error) {
-			throw new Werror(error, 'Making request')
-		}
-
-		if (response.statusCode === 404) {
-			throw new NotFoundError()
-		}
-
-		if (response.statusCode < 200 || response.statusCode >= 300) {
-			throw new Werror('Unexpected status code: ' + response.statusCode)
-		}
-
-		let doujin: Doujin
-		try {
-			doujin = this.parseDoujin(identifier, response.body)
-		} catch (error) {
-			throw new Werror(error, 'Parsing doujin')
-		}
-
-		return doujin
+function validateLength($: CheerioAPI, pages: number) {
+	for (const row of $('.gm-meta-table tr, #info > div, #tags .tag-container')) {
+		const text = $(row).text().trim()
+		const match = /^(?:length|pages?)\s*:\s*([\d,]+)(?:\s*pages?)?$/i.exec(text)
+			|| /^([\d,]+)\s*pages?$/i.exec(text)
+		if (match && Number(match[1]?.replaceAll(',', '')) !== pages) throw new SourceError('invalid')
 	}
+}
 
-	async random(): Promise<Doujin> {
-		let response: ResponseLike
-		try {
-			response = await this.requestGet(this.baseUrl + '/random/')
-		} catch (error) {
-			throw new Werror(error, 'Making request')
-		}
-
-		if (response.statusCode === 404) {
-			throw new NotFoundError()
-		}
-
-		if (response.statusCode < 200 || response.statusCode >= 300) {
-			throw new Werror('Unexpected status code: ' + response.statusCode)
-		}
-
-		const id = new URL(response.url).pathname.split('/')[2]
-		if (!id) {
-			throw new Werror('Could not find id in url')
-		}
-
-		let doujin: Doujin
-		try {
-			doujin = this.parseDoujin(id, response.body)
-		} catch (error) {
-			throw new Werror(error, 'Parsing doujin')
-		}
-
-		return doujin
+function parseTags($: CheerioAPI) {
+	const fields: Pick<Gallery, 'tags' | 'artists' | 'characters' | 'categories'> = {
+		tags: [], artists: [], characters: [], categories: [],
 	}
-
-	async search(query: string, page = 0): Promise<searchResult> {
-		const url = new URL('/search/', this.baseUrl)
-		url.searchParams.set('q', query)
-		if (page > 1) {
-			url.searchParams.set('page', page.toString())
-		}
-
-		let response: ResponseLike
-		try {
-			response = await this.requestGet(url.toString())
-		} catch (err) {
-			throw new Werror(err, 'Making search request')
-		}
-
-		if (response.statusCode < 200 || response.statusCode >= 300) {
-			throw new Werror('Unexpected status code: ' + response.statusCode)
-		}
-
-		let result: searchResult
-		try {
-			result = this.parseSearchResults(response.body)
-		} catch (err) {
-			throw new Werror(err, 'Parsing search results')
-		}
-
-		return result
-	}
-
-	private async requestGet(url: string): Promise<ResponseLike> {
-		if (!this.flaresolverrUrl) {
-			const response = await got(url, {
-				throwHttpErrors: false,
-			})
-
-			return {
-				body: response.body,
-				statusCode: response.statusCode,
-				url: response.url,
-			}
-		}
-
-		let response: Response<FlareSolverrResponse>
-		try {
-			response = await got.post(this.flaresolverrUrl, {
-				json: {
-					cmd: 'request.get',
-					url,
-					maxTimeout: this.flaresolverrMaxTimeout,
-					...(this.flaresolverrProxyUrl
-						? { proxy: { url: this.flaresolverrProxyUrl } }
-						: {}),
-				},
-				responseType: 'json',
-			})
-		} catch (err) {
-			throw new Werror(err, 'Making FlareSolverr request')
-		}
-
-		if (response.body.status !== 'ok' || !response.body.solution) {
-			throw new Werror(response.body.message || 'FlareSolverr request failed')
-		}
-
-		return {
-			body: response.body.solution.response,
-			statusCode: response.body.solution.status,
-			url: response.body.solution.url,
+	for (const node of $('.gm-tags-table tr, #tags .tag-container')) {
+		const row = $(node)
+		const label = row.find('.gm-tag-category').text() || row.contents().first().text()
+		const key = label.trim().toLowerCase().replace(/\s*:$/, '').replace(/^category$/, 'categories')
+			.replace(/^(tag|artist|character)$/, '$1s')
+		if (key !== 'tags' && key !== 'artists' && key !== 'characters' && key !== 'categories') continue
+		for (const tag of row.find('a.gm-tag, .tags > a')) {
+			$(tag).find('.gm-tag-count, .count').remove()
+			const name = $(tag).text().replace(/\s+/g, ' ').trim()
+			if (name) fields[key].push(name)
 		}
 	}
+	return fields
+}
 
-	private parseDoujin(id: string, body: string): Doujin {
-		const $ = cheerio.load(body)
-
-		const titleTranslated =
-      $('#info h1').text().trim() || $('.gm-title-en').text().trim()
-		const titleOriginal =
-      $('#info h2').text().trim() ||
-      $('.gm-title-jp').text().trim() ||
-      titleTranslated
-
-		let numberOfPages = parseInt(
-			$('#info > div:contains("pages")').text().trim(),
-			10,
-		)
-
-		if (!Number.isFinite(numberOfPages)) {
-			numberOfPages = 0
-			for (const row of $('table.gm-meta-table tr')) {
-				const label = $(row)
-					.find('td.gm-meta-label')
-					.text()
-					.trim()
-					.toLowerCase()
-				if (label !== 'length:') {
-					continue
-				}
-
-				const value = $(row).find('td.gm-meta-value').text().trim()
-				const parsed = Number.parseInt(value.replace(/[^\d]/g, ''), 10)
-				if (Number.isFinite(parsed)) {
-					numberOfPages = parsed
-				}
-				break
-			}
-		}
-
-		const thumbnailElements =
-      $('#thumbnail-container a.gallerythumb img').length > 0
-      	? $('#thumbnail-container a.gallerythumb img')
-      	: $('div.gm-thumb-grid img')
-
-		const thumbnails = thumbnailElements.map((_, a) => {
-			const url = a.attribs['data-src'] || a.attribs['src']
-			if (!url || url.startsWith('data:image/')) {
-				throw new Werror('Could not find href in thumbnail')
-			}
-			return url
-		})
-
-		const thumbnail = thumbnails[0]
-		if (!thumbnail) {
-			throw new Werror('Could not find cover thumbnail')
-		}
-
-		const pages: string[] = [...thumbnails].map((href, page) => {
-			const normalized = href.replace(
-				/\/(\d+)t\.(jpg|png|gif|webp)$/,
-				'/$1.$2',
-			)
-			if (normalized !== href) {
-				return normalized
-			}
-
-			return href
-				.replace(/\/\d+t\.jpg$/, `/${page + 1}.jpg`)
-				.replace(/\/\d+t\.png$/, `/${page + 1}.png`)
-				.replace(/\/\d+t\.gif$/, `/${page + 1}.gif`)
-				.replace(/\/\d+t\.webp$/, `/${page + 1}.webp`)
-		})
-
-		const details: Doujin['details'] = {
-			parodies: [],
-			characters: [],
-			tags: [],
-			artists: [],
-			groups: [],
-			languages: [],
-			categories: [],
-			pages: numberOfPages,
-			uploaded: {
-				datetime: new Date(),
-				pretty: new Date().toLocaleString(),
-			},
-		}
-
-		const tagRows = $('table.gm-tags-table tr')
-		if (tagRows.length > 0) {
-			for (const row of tagRows) {
-				const category = $(row)
-					.find('td.gm-tag-category')
-					.text()
-					.trim()
-					.toLowerCase()
-					.replace(':', '')
-
-				const tags = $(row)
-					.find('a.gm-tag')
-					.map((_, a) => {
-						const el = $(a)
-						const href = el.attr('href')
-						if (!href) {
-							throw new Werror('Could not find href in tag')
-						}
-
-						el.find('.gm-tag-count').remove()
-						const tagName = el.text().replace(/\s+/g, ' ').trim()
-						if (!tagName) {
-							throw new Werror('Could not find name in tag')
-						}
-
-						return {
-							name: tagName,
-							url: new URL(href, this.baseUrl).toString(),
-						}
-					})
-					.toArray()
-
-				switch (category) {
-				case 'tag':
-				case 'tags':
-					details.tags.push(...tags)
-					break
-				case 'artist':
-				case 'artists':
-					details.artists.push(...tags)
-					break
-				case 'group':
-				case 'groups':
-					details.groups.push(...tags)
-					break
-				case 'language':
-				case 'languages':
-					details.languages.push(...tags)
-					break
-				case 'category':
-				case 'categories':
-					details.categories.push(...tags)
-					break
-				case 'character':
-				case 'characters':
-					details.characters.push(...tags)
-					break
-				case 'parody':
-				case 'parodies':
-					details.parodies.push(...tags)
-					break
-				default:
-					break
-				}
-			}
-		} else {
-			const tagContainers = $('#tags > .tag-container')
-			for (const container of tagContainers) {
-				const name = container.children.find((c) => c.type === 'text')
-				if (!name || !('data' in name)) {
-					throw new Werror('Could not find name in tag container')
-				}
-
-				const tags = $(container)
-					.find('span.tags > a')
-					.map((_, a) => {
-						const el = $(a)
-						const href = el.attr('href')
-						if (!href) {
-							throw new Werror('Could not find href in tag')
-						}
-
-						const tagName = el.find('span.name').text().trim()
-						if (!tagName) {
-							throw new Werror('Could not find name in tag')
-						}
-
-						return {
-							name: tagName,
-							url: new URL(href, this.baseUrl).toString(),
-						}
-					})
-
-				switch (name.data.trim()) {
-				case 'Tags':
-					details.tags.push(...tags)
-					break
-				case 'Artists':
-					details.artists.push(...tags)
-					break
-				case 'Groups':
-					details.groups.push(...tags)
-					break
-				case 'Languages':
-					details.languages.push(...tags)
-					break
-				case 'Categories':
-					details.categories.push(...tags)
-					break
-				case 'Characters':
-					details.characters.push(...tags)
-					break
-				case 'Parodies':
-					details.parodies.push(...tags)
-					break
-				default:
-					throw new Werror('Unknown tag container name: ' + name.data)
-				}
-			}
-		}
-
-		return {
-			id: id,
-			title: {
-				translated: {
-					full: titleTranslated,
-					pretty: titleTranslated,
-				},
-				original: {
-					full: titleOriginal,
-					pretty: titleOriginal,
-				},
-			},
-			url: this.baseUrl + '/g/' + id + '/',
-			details: details,
-			pages,
-			thumbnail,
-		}
+function parseSearch(html: string, url: URL, page: number): SearchResult {
+	const $ = load(html)
+	const results: SearchResult['results'] = []
+	for (const node of $('.gallery')) {
+		const card = $(node)
+		const link = card.is('a') ? card : card.find('a.cover, a[href*="/g/"]').first()
+		const id = galleryId(siteUrl(link.attr('href') || '', url))
+		const img = card.find('img').first()
+		const title = card.find('.caption').text().trim() || img.attr('alt')?.trim()
+		if (!title) throw new SourceError('invalid')
+		results.push({ source: 'ehentai', id, title, thumbnail: imageUrl(img[0]?.attribs) })
 	}
-
-	parseSearchResults(page: string): searchResult {
-		const $ = cheerio.load(page)
-		const totalText = $('body h2').first().text()
-		const parsedTotal = Number.parseInt(totalText.replace(/[^\d]/g, ''), 10)
-
-		const entries =
-      $('.gallery > a.cover').length > 0
-      	? $('.gallery > a.cover')
-      	: $('.container > .gallery a')
-
-		const doujins = entries.map((_, a) => {
-			const el = $(a)
-			const href = el.attr('href')
-			if (!href) {
-				throw new Werror('Could not find href in doujin')
-			}
-			const url = new URL(href, this.baseUrl).toString()
-
-			const id = href.replace(/^\/g\/(\d+)\/?$/, '$1')
-			if (!/^\d+$/.test(id)) {
-				throw new Werror('Could not find id in doujin')
-			}
-
-			const caption = el.find('.caption').text().trim()
-			if (!caption) {
-				throw new Werror('Could not find title in doujin')
-			}
-
-			const dataSrc = el.find('img').attr('data-src')
-			const fallbackSrc = el.find('img').attr('src')
-			const thumbnail =
-        dataSrc ||
-        (fallbackSrc?.startsWith('data:image/') ? undefined : fallbackSrc)
-			if (!thumbnail) {
-				throw new Werror('Could not find thumbnail in doujin')
-			}
-
-			return {
-				id,
-				url,
-				caption,
-				thumbnail,
-			}
-		})
-
-		return {
-			results: doujins.toArray(),
-			total: Number.isFinite(parsedTotal) ? parsedTotal : doujins.length,
-		}
+	if (!results.length && !/\b(?:0 results|no (?:results|galleries)|nothing found)\b/i.test($('body').text())) {
+		throw new SourceError('invalid')
 	}
+	const hasNext = $('a.next[href], a[rel="next"], .pagination a[href]').toArray().some(node => {
+		const next = URL.parse(node.attribs.href || '', url.href)
+		return next?.origin === origin && Number(next.searchParams.get('page')) === page + 1
+	})
+	return { results, hasNext }
 }
